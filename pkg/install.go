@@ -186,6 +186,7 @@ func downloadTar(reader io.Reader, toolName, path string) error {
 			// copy the file data from the archive
 			_, err = io.Copy(dstFile, tarReader)
 			if err != nil {
+				_ = os.Remove(filePath)
 				return err
 			}
 			// set the file permissions
@@ -237,6 +238,9 @@ func downloadZip(reader io.Reader, toolName, path string) error {
 		}
 
 		if _, err := io.Copy(dstFile, fileInArchive); err != nil {
+			_ = dstFile.Close()
+			_ = fileInArchive.Close()
+			_ = os.Remove(filePath)
 			return err
 		}
 		err = os.Chmod(dstFile.Name(), 0755)
