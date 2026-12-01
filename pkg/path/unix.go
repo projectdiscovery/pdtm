@@ -117,7 +117,7 @@ func remove(path string) (bool, error) {
 
 	var script string
 	if conf.shellName == "fish" {
-		script = fmt.Sprintf("set --erase fish_user_paths[contains $fish_user_paths %s]\n\n", path)
+		script = fmt.Sprintf("set --erase fish_user_paths[(contains --index %s $fish_user_paths)]\n\n", path)
 	} else {
 		pathVars = sliceutil.PruneEqual(pathVars, path)
 		script = fmt.Sprintf("export PATH=%s\n\n", strings.Join(pathVars, ":"))
