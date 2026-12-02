@@ -178,15 +178,16 @@ func downloadTar(reader io.Reader, toolName, path string) error {
 			if err != nil {
 				return err
 			}
-			defer func() {
-				if err := dstFile.Close(); err != nil {
-					gologger.Warning().Msgf("Error closing file: %s", err)
-				}
-			}()
 			// copy the file data from the archive
 			_, err = io.Copy(dstFile, tarReader)
 			if err != nil {
+				// close before removing: an open handle blocks deletion on Windows
+				_ = dstFile.Close()
+				_ = os.Remove(filePath)
 				return err
+			}
+			if err := dstFile.Close(); err != nil {
+				gologger.Warning().Msgf("Error closing file: %s", err)
 			}
 			// set the file permissions
 			err = os.Chmod(dstFile.Name(), 0755)
@@ -237,6 +238,9 @@ func downloadZip(reader io.Reader, toolName, path string) error {
 		}
 
 		if _, err := io.Copy(dstFile, fileInArchive); err != nil {
+			_ = dstFile.Close()
+			_ = fileInArchive.Close()
+			_ = os.Remove(filePath)
 			return err
 		}
 		err = os.Chmod(dstFile.Name(), 0755)
