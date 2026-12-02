@@ -33,7 +33,9 @@ func TestRemoveFishAppendsWorkingErase(t *testing.T) {
 	// --index contains prints nothing, and with the argument order reversed
 	// it would look the path up in the wrong position - either way the
 	// generated line erases nothing and the path stays in $PATH forever.
-	want := "set --erase fish_user_paths[(contains --index " + target + " $fish_user_paths)]"
+	// The erase is guarded so sourcing the config after the path is gone
+	// does not fail on an empty index.
+	want := "if contains " + target + " $fish_user_paths; set --erase fish_user_paths[(contains --index " + target + " $fish_user_paths)]; end"
 	if !strings.Contains(string(b), want) {
 		t.Fatalf("fish config missing working erase line\nwant: %s\ngot:\n%s", want, string(b))
 	}
