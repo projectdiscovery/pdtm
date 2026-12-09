@@ -76,11 +76,19 @@ func showReleaseNotes(repo, installedVersion string) {
 		gologger.Warning().Label("updater").Msgf("could not fetch %s %s release notes: %v", repo, installedVersion, err)
 		return
 	}
-	r, err := glamour.NewTermRenderer(glamour.WithAutoStyle())
+	printReleaseBody(body)
+}
+
+// newTermRenderer is a variable so tests can force a renderer failure.
+var newTermRenderer = glamour.NewTermRenderer
+
+// printReleaseBody prints the release body as rendered markdown, or as plain
+// text when the markdown renderer is not available.
+func printReleaseBody(body string) {
+	r, err := newTermRenderer(glamour.WithAutoStyle())
 	if err != nil {
 		gologger.Error().Msgf("markdown rendering not supported: %v", err)
-	}
-	if rendered, err := r.Render(body); err == nil {
+	} else if rendered, err := r.Render(body); err == nil {
 		body = rendered
 	} else {
 		gologger.Error().Msg(err.Error())
