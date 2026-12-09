@@ -151,7 +151,7 @@ func InstalledVersion(tool types.Tool, basePath string, au *aurora.Aurora) strin
 	}
 
 	if installedVersion != "" {
-		if strings.Contains(tool.Version, installedVersion) {
+		if strings.EqualFold(strings.TrimPrefix(tool.Version, "v"), installedVersion) {
 			msg = fmt.Sprintf("(%s) (%s)", au.BrightGreen("latest").String(), au.BrightGreen(tool.Version).String())
 		} else {
 			msg = fmt.Sprintf("(%s) (%s) ➡ (%s)",
