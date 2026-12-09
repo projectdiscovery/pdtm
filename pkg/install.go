@@ -223,41 +223,48 @@ func downloadZip(reader io.Reader, toolName, path string) error {
 			return fmt.Errorf("invalid file path in archive: %s", f.Name)
 		}
 
-		if err := os.MkdirAll(filepath.Dir(filePath), os.ModePerm); err != nil {
+		if err := extractZipFile(f, filePath); err != nil {
 			return err
-		}
-
-		dstFile, err := os.OpenFile(filePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, f.Mode())
-		if err != nil {
-			return err
-		}
-
-		fileInArchive, err := f.Open()
-		if err != nil {
-			return err
-		}
-
-		if _, err := io.Copy(dstFile, fileInArchive); err != nil {
-			_ = dstFile.Close()
-			_ = fileInArchive.Close()
-			_ = os.Remove(filePath)
-			return err
-		}
-		err = os.Chmod(dstFile.Name(), 0755)
-		if err != nil {
-			return err
-		}
-
-		if err := dstFile.Close(); err != nil {
-			gologger.Warning().Msgf("Error closing file: %s", err)
-		}
-		if err := fileInArchive.Close(); err != nil {
-			gologger.Warning().Msgf("Error closing file in archive: %s", err)
 		}
 		found = true
 	}
 	if !found {
 		return fmt.Errorf("%s binary not found in release asset", toolName)
+	}
+	return nil
+}
+
+// extractZipFile writes one archive entry to filePath. The entry is opened
+// before the destination so a corrupt entry leaves no empty file behind.
+func extractZipFile(f *zip.File, filePath string) error {
+	if err := os.MkdirAll(filepath.Dir(filePath), os.ModePerm); err != nil {
+		return err
+	}
+	fileInArchive, err := f.Open()
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := fileInArchive.Close(); err != nil {
+			gologger.Warning().Msgf("Error closing file in archive: %s", err)
+		}
+	}()
+
+	dstFile, err := os.OpenFile(filePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, f.Mode())
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(dstFile, fileInArchive); err != nil {
+		_ = dstFile.Close()
+		_ = os.Remove(filePath)
+		return err
+	}
+	if err := os.Chmod(dstFile.Name(), 0755); err != nil {
+		_ = dstFile.Close()
+		return err
+	}
+	if err := dstFile.Close(); err != nil {
+		gologger.Warning().Msgf("Error closing file: %s", err)
 	}
 	return nil
 }
