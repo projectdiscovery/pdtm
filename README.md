@@ -72,7 +72,7 @@ INSTALL:
    -i, -install string[]   install single or multiple project by name (comma separated)
    -ia, -install-all       install all the projects
    -ip, -install-path      append path to PATH environment variables
-   -igp, -install-go-path  append GOBIN/GOPATH to PATH environment variables
+   -igp, -install-go-path  append GOBIN or GOPATH/bin to PATH environment variables
 
 UPDATE:
    -u, -update string[]         update single or multiple project by name (comma separated)
