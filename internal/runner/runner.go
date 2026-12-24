@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/projectdiscovery/gologger"
@@ -41,14 +42,9 @@ func (r *Runner) Run() error {
 	}
 
 	if r.options.SetGoPath {
-		goBinEnvVar, goPathEnvVar := getGoEnv("GOBIN"), getGoEnv("GOPATH")
-		goEnvVar := goBinEnvVar
-		if goEnvVar == "" {
-			goEnvVar = goPathEnvVar
-		}
-		if goEnvVar != "" {
-			if err := path.SetENV(goEnvVar); err != nil {
-				return errorutil.NewWithErr(err).Msgf(`Failed to set path: %s. Add it to $PATH and run again`, goEnvVar)
+		if goBinDir := getGoBinDir(); goBinDir != "" {
+			if err := path.SetENV(goBinDir); err != nil {
+				return errorutil.NewWithErr(err).Msgf(`Failed to set path: %s. Add it to $PATH and run again`, goBinDir)
 			}
 		}
 	}
@@ -178,6 +174,19 @@ func (r *Runner) Run() error {
 		return r.ListToolsAndEnv(toolList)
 	}
 	return nil
+}
+
+// getGoBinDir returns the directory where go install puts the binaries: GOBIN,
+// or the bin directory of the first GOPATH entry when GOBIN is not set.
+func getGoBinDir() string {
+	if goBin := getGoEnv("GOBIN"); goBin != "" {
+		return goBin
+	}
+	goPaths := filepath.SplitList(getGoEnv("GOPATH"))
+	if len(goPaths) == 0 {
+		return ""
+	}
+	return filepath.Join(goPaths[0], "bin")
 }
 
 func getGoEnv(key string) string {
