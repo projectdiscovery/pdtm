@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +17,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/go-github/github"
 	"github.com/logrusorgru/aurora/v4"
@@ -81,6 +84,7 @@ func install(tool types.Tool, path string) (string, error) {
 	builder.WriteString("_")
 	builder.WriteString(runtime.GOARCH)
 	var id int
+	var assetName string
 	var isZip, isTar bool
 loop:
 	for asset, assetID := range tool.Assets {
@@ -88,12 +92,14 @@ loop:
 		case strings.Contains(asset, ".zip"):
 			if strings.EqualFold(asset, builder.String()+".zip") {
 				id, _ = strconv.Atoi(assetID)
+				assetName = asset
 				isZip = true
 				break loop
 			}
 		case strings.Contains(asset, ".tar.gz"):
 			if strings.EqualFold(asset, builder.String()+".tar.gz") {
 				id, _ = strconv.Atoi(assetID)
+				assetName = asset
 				isTar = true
 				break loop
 			}
@@ -115,33 +121,109 @@ loop:
 		return "", err
 	}
 
-	resp, err := http.Get(rdurl)
+	body, err := fetchAsset(tool.Name, rdurl)
 	if err != nil {
 		return "", err
 	}
 
+	// The archive is verified against the release's own checksums file before
+	// anything is written to the path: a download that was truncated, proxied or
+	// replaced on the way in is otherwise installed and run as the tool.
+	if err := verifyReleaseAsset(tool, assetName, body); err != nil {
+		return "", err
+	}
+
+	switch {
+	case isZip:
+		err := downloadZip(bytes.NewReader(body), tool.Name, path)
+		if err != nil {
+			return "", err
+		}
+	case isTar:
+		err := downloadTar(bytes.NewReader(body), tool.Name, path)
+		if err != nil {
+			return "", err
+		}
+	}
+	return tool.Version, nil
+}
+
+// assetClient fetches release assets. A download that stalls must not hang the
+// install forever, which is what an unconfigured http.Get did.
+var assetClient = &http.Client{Timeout: 10 * time.Minute}
+
+// fetchAsset downloads a release asset into memory. The archive is read whole so
+// it can be verified before it is extracted.
+func fetchAsset(toolName, url string) ([]byte, error) {
+	resp, err := assetClient.Get(url)
+	if err != nil {
+		return nil, err
+	}
 	defer func() {
 		if err := resp.Body.Close(); err != nil {
 			gologger.Warning().Msgf("Error closing response body: %s", err)
 		}
 	}()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("could not download %s asset: unexpected status %d", tool.Name, resp.StatusCode)
+		return nil, fmt.Errorf("could not download %s asset: unexpected status %d", toolName, resp.StatusCode)
 	}
+	return io.ReadAll(resp.Body)
+}
 
-	switch {
-	case isZip:
-		err := downloadZip(resp.Body, tool.Name, path)
-		if err != nil {
-			return "", err
-		}
-	case isTar:
-		err := downloadTar(resp.Body, tool.Name, path)
-		if err != nil {
-			return "", err
+// checksumsAsset returns the name of the release's checksums file, if it has one.
+func checksumsAsset(assets map[string]string) (string, bool) {
+	for asset := range assets {
+		if strings.HasSuffix(strings.ToLower(asset), "_checksums.txt") {
+			return asset, true
 		}
 	}
-	return tool.Version, nil
+	return "", false
+}
+
+// parseChecksums reads a `sha256sum` file: one "<hex>  <file name>" per line.
+func parseChecksums(body []byte) map[string]string {
+	sums := make(map[string]string)
+	for _, line := range strings.Split(string(body), "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) != 2 {
+			continue
+		}
+		// some publishers prefix the name with a directory
+		sums[filepath.Base(fields[1])] = strings.ToLower(fields[0])
+	}
+	return sums
+}
+
+// verifyReleaseAsset checks the downloaded archive against the release's
+// checksums file. A release that publishes no checksums file is installed
+// unverified, with a warning: third-party tools in the list may not have one.
+func verifyReleaseAsset(tool types.Tool, assetName string, body []byte) error {
+	checksumsName, ok := checksumsAsset(tool.Assets)
+	if !ok {
+		gologger.Warning().Msgf("%s: the release publishes no checksums file, so %s is installed unverified", tool.Name, assetName)
+		return nil
+	}
+	id, err := strconv.Atoi(tool.Assets[checksumsName])
+	if err != nil || id == 0 {
+		return fmt.Errorf("%s: could not read the checksums asset id for %s", tool.Name, checksumsName)
+	}
+	_, url, err := GithubClient().Repositories.DownloadReleaseAsset(context.Background(), types.Organization, tool.Repo, int64(id))
+	if err != nil {
+		return fmt.Errorf("%s: could not download %s: %w", tool.Name, checksumsName, err)
+	}
+	sumsBody, err := fetchAsset(tool.Name, url)
+	if err != nil {
+		return err
+	}
+	expected, ok := parseChecksums(sumsBody)[assetName]
+	if !ok {
+		return fmt.Errorf("%s: %s does not list %s", tool.Name, checksumsName, assetName)
+	}
+	got := sha256.Sum256(body)
+	if !strings.EqualFold(hex.EncodeToString(got[:]), expected) {
+		return fmt.Errorf("%s: %s does not match its checksum (expected %s, got %s); nothing was installed", tool.Name, assetName, expected, hex.EncodeToString(got[:]))
+	}
+	return nil
 }
 
 func downloadTar(reader io.Reader, toolName, path string) error {
