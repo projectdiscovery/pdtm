@@ -1,6 +1,11 @@
 package runner
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -31,28 +36,31 @@ var (
 var au *aurora.Aurora
 
 // Options contains the configuration options for tuning the enumeration process.
+// The yaml tags are the flag names: a config file is written with the names
+// `pdtm -h` prints, and a field without a tag only answers to its Go name, so
+// `binary-path:` in a config file did nothing while `-bp` worked.
 type Options struct {
-	ConfigFile string
-	Path       string
-	NoColor    bool
-	SetPath    bool
-	SetGoPath  bool
-	UnSetPath  bool
+	ConfigFile string `yaml:"config"`
+	Path       string `yaml:"binary-path"`
+	NoColor    bool   `yaml:"no-color"`
+	SetPath    bool   `yaml:"install-path"`
+	SetGoPath  bool   `yaml:"install-go-path"`
+	UnSetPath  bool   `yaml:"remove-path"`
 
-	Install goflags.StringSlice
-	Update  goflags.StringSlice
-	Remove  goflags.StringSlice
+	Install goflags.StringSlice `yaml:"install"`
+	Update  goflags.StringSlice `yaml:"update"`
+	Remove  goflags.StringSlice `yaml:"remove"`
 
-	InstallAll bool
-	UpdateAll  bool
-	RemoveAll  bool
+	InstallAll bool `yaml:"install-all"`
+	UpdateAll  bool `yaml:"update-all"`
+	RemoveAll  bool `yaml:"remove-all"`
 
-	Verbose            bool
-	Silent             bool
-	Version            bool
-	ShowPath           bool
-	DisableUpdateCheck bool
-	DisableChangeLog   bool
+	Verbose            bool `yaml:"verbose"`
+	Silent             bool `yaml:"silent"`
+	Version            bool `yaml:"version"`
+	ShowPath           bool `yaml:"show-path"`
+	DisableUpdateCheck bool `yaml:"disable-update-check"`
+	DisableChangeLog   bool `yaml:"disable-changelog"`
 }
 
 // ParseOptions parses the command line flags provided by a user
@@ -100,6 +108,13 @@ func ParseOptions() *Options {
 		gologger.Fatal().Msgf("%s\n", err)
 	}
 
+	// Before anything reads an option: the banner, -version, -show-path, the
+	// update check and the logger level all consume options inside ParseOptions,
+	// and a file loaded at the end of it never reached them.
+	if err := options.applyConfigFile(); err != nil {
+		gologger.Fatal().Msgf("%s\n", err)
+	}
+
 	// configure aurora for logging
 	au = aurora.New(aurora.WithColors(true))
 
@@ -131,10 +146,6 @@ func ParseOptions() *Options {
 		}
 	}
 
-	if options.ConfigFile != defaultConfigLocation {
-		_ = options.loadConfigFrom(options.ConfigFile)
-	}
-
 	return options
 }
 
@@ -154,5 +165,29 @@ func (options *Options) configureOutput() {
 }
 
 func (options *Options) loadConfigFrom(location string) error {
-	return fileutil.Unmarshal(fileutil.YAML, []byte(location), options)
+	content, err := os.ReadFile(location)
+	if err != nil {
+		return err
+	}
+	return fileutil.UnmarshalFromReader(fileutil.YAML, bytes.NewReader(content), options)
+}
+
+// applyConfigFile applies the configuration file, from -config or from the
+// default location, and reports a file it cannot use instead of running on
+// defaults as if the user had not asked for it.
+func (options *Options) applyConfigFile() error {
+	if options.ConfigFile == "" {
+		return nil
+	}
+	err := options.loadConfigFrom(options.ConfigFile)
+	// An empty file is a file with no settings, not a broken one: the test
+	// setups and anything that touches the path create one before running.
+	if err == nil || errors.Is(err, io.EOF) {
+		return nil
+	}
+	// A config file at the default location is optional: pdtm works without one.
+	if errors.Is(err, fs.ErrNotExist) && options.ConfigFile == defaultConfigLocation {
+		return nil
+	}
+	return fmt.Errorf("could not read config file %s: %w", options.ConfigFile, err)
 }
