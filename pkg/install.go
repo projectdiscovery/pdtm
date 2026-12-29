@@ -215,10 +215,14 @@ func downloadZip(reader io.Reader, toolName, path string) error {
 	}
 	found := false
 	for _, f := range zipReader.File {
-		if !strings.EqualFold(strings.TrimSuffix(f.Name, extIfFound), toolName) {
+		// An archive may keep the binary inside a directory, as the tar path
+		// already allows: match and extract on the base name, which is where
+		// the other tools live.
+		name := filepath.Base(f.Name)
+		if !strings.EqualFold(strings.TrimSuffix(name, extIfFound), toolName) {
 			continue
 		}
-		filePath := filepath.Join(path, f.Name)
+		filePath := filepath.Join(path, name)
 		if !strings.HasPrefix(filePath, filepath.Clean(path)+string(os.PathSeparator)) {
 			return fmt.Errorf("invalid file path in archive: %s", f.Name)
 		}
